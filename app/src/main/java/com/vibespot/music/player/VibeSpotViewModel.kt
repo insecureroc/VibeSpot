@@ -105,7 +105,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     val lampaUrl: StateFlow<String> = store.lampaUrl
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "https://lampa.mx")
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "local")
 
     // Playback State
     private val _queue = MutableStateFlow<List<Track>>(emptyList())

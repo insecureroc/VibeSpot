@@ -6,9 +6,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewAssetLoader
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -185,9 +188,18 @@ fun MoviesScreen(vm: VibeSpotViewModel) {
                 }
             }
         } else {
-            // Full-screen embedded Lampa WebView
+            // Full-screen locally embedded open-source Lampa (bundled inside APK assets/lampa/)
+            val targetUrl = if (lampaUrl.isBlank() || lampaUrl.equals("local", ignoreCase = true)) {
+                "https://appassets.androidplatform.net/assets/lampa/index.html"
+            } else {
+                lampaUrl
+            }
             AndroidView(
                 factory = { ctx ->
+                    val assetLoader = WebViewAssetLoader.Builder()
+                        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
+                        .build()
+
                     WebView(ctx).apply {
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -199,16 +211,24 @@ fun MoviesScreen(vm: VibeSpotViewModel) {
                         settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
-                            databaseEnabled = true
                             mediaPlaybackRequiresUserGesture = false
                             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             useWideViewPort = true
                             loadWithOverviewMode = true
                             allowFileAccess = true
+                            allowContentAccess = true
                             cacheMode = WebSettings.LOAD_DEFAULT
                             userAgentString = settings.userAgentString.replace("; wv", "")
                         }
-                        webViewClient = WebViewClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                val uri = request?.url ?: return null
+                                return assetLoader.shouldInterceptRequest(uri)
+                            }
+                        }
                         webChromeClient = object : WebChromeClient() {
                             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                                 customFullscreenView = view
@@ -221,13 +241,13 @@ fun MoviesScreen(vm: VibeSpotViewModel) {
                                 customViewCallback = null
                             }
                         }
-                        loadUrl(lampaUrl)
+                        loadUrl(targetUrl)
                         webViewRef = this
                     }
                 },
                 update = { wv ->
                     if (wv.url.isNullOrBlank()) {
-                        wv.loadUrl(lampaUrl)
+                        wv.loadUrl(targetUrl)
                     }
                 },
                 modifier = Modifier.fillMaxSize()

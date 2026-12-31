@@ -12,8 +12,8 @@ android {
         applicationId = "com.vibespot.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         buildConfigField("String", "GITHUB_OWNER", "\"insecureroc\"")
         buildConfigField("String", "GITHUB_REPO", "\"VibeSpot\"")
@@ -104,4 +104,5 @@ dependencies {
 
     // Persistence (Playlists, Favorites, per-track FX presets)
     implementation("androidx.datastore:datastore-preferences:1.1.2")
+    implementation("androidx.webkit:webkit:1.12.1")
 }

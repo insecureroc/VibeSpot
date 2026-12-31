@@ -41,13 +41,7 @@ object MultiSourceMusicApi {
 
         val combined = mutableListOf<Track>()
 
-        // 1. Local device tracks
-        val localHits = localTracks.filter {
-            it.title.contains(q, ignoreCase = true) || it.artist.contains(q, ignoreCase = true)
-        }
-        combined.addAll(localHits)
-
-        // 2. Primary open streaming: Audius
+        // 1. Primary open streaming: Audius
         if (enableAudius) {
             val audiusHits = AudiusApi.searchTracks(q, limit = 20)
             combined.addAll(audiusHits)

@@ -59,7 +59,7 @@ class LibraryStore(private val context: Context) {
     val enableAudius: Flow<Boolean> = context.vibeDataStore.data.map { it[KEY_ENABLE_AUDIUS] ?: true }
     val enableArchive: Flow<Boolean> = context.vibeDataStore.data.map { it[KEY_ENABLE_ARCHIVE] ?: true }
     val enableItunes: Flow<Boolean> = context.vibeDataStore.data.map { it[KEY_ENABLE_ITUNES] ?: true }
-    val lampaUrl: Flow<String> = context.vibeDataStore.data.map { it[KEY_LAMPA_URL] ?: "https://lampa.mx" }
+    val lampaUrl: Flow<String> = context.vibeDataStore.data.map { it[KEY_LAMPA_URL] ?: "local" }
 
     suspend fun setAutoplay(enabled: Boolean) {
         context.vibeDataStore.edit { it[KEY_AUTOPLAY] = enabled }
@@ -74,8 +74,13 @@ class LibraryStore(private val context: Context) {
     }
 
     suspend fun setLampaUrl(url: String) {
-        val clean = url.trim().let {
-            if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it"
+        val raw = url.trim()
+        val clean = if (raw.isBlank() || raw.equals("local", ignoreCase = true)) {
+            "local"
+        } else if (raw.startsWith("http://") || raw.startsWith("https://")) {
+            raw
+        } else {
+            "https://$raw"
         }
         context.vibeDataStore.edit { it[KEY_LAMPA_URL] = clean }
     }
