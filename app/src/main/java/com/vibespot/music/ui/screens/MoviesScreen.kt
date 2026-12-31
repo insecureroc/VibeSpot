@@ -272,37 +272,6 @@ fun MoviesScreen(vm: VibeSpotViewModel) {
                     modifier = Modifier.fillMaxSize()
                 )
             }
-
-            // Subtle floating controls (top-right) for Reload & Local Videos
-            if (customFullscreenView == null) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .clickable { showLocalVideos = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Folder, contentDescription = "Local Videos", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .clickable { webViewRef?.reload() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Reload Lampa", tint = SpotifyGreen, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
         }
     }
 }
