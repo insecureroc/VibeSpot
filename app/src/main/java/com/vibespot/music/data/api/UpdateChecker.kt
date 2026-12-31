@@ -29,9 +29,19 @@ object UpdateChecker {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * Checks GitHub Releases first, then falls back to GitHub Tags so a new version tag
+     * is always detected even if the release asset hasn't been uploaded yet.
+     */
     suspend fun checkForUpdate(): UpdateInfo? = withContext(Dispatchers.IO) {
-        try {
-            val url = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/latest"
+        val fromRelease = checkLatestRelease()
+        if (fromRelease != null) return@withContext fromRelease
+        checkLatestTag()
+    }
+
+    private fun checkLatestRelease(): UpdateInfo? {
+        return try {
+            val url = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases"
             val req = Request.Builder()
                 .url(url)
                 .header("Accept", "application/vnd.github+json")
@@ -39,30 +49,28 @@ object UpdateChecker {
                 .build()
 
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val body = resp.body?.string() ?: return@withContext null
-                val obj = json.parseToJsonElement(body).jsonObject
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string() ?: return null
+                val arr = json.parseToJsonElement(body).jsonArray
+                if (arr.isEmpty()) return null
 
-                val tag = obj["tag_name"]?.jsonPrimitive?.content ?: return@withContext null
+                val newest = arr.firstOrNull()?.jsonObject ?: return null
+                val tag = newest["tag_name"]?.jsonPrimitive?.content ?: return null
                 val remoteVer = tag.removePrefix("v").removePrefix("V").trim()
-                if (!isNewerVersion(remoteVer, BuildConfig.VERSION_NAME)) {
-                    return@withContext null
-                }
+                if (!isNewerVersion(remoteVer, BuildConfig.VERSION_NAME)) return null
 
-                val changelog = obj["body"]?.jsonPrimitive?.content?.trim()
+                val changelog = newest["body"]?.jsonPrimitive?.content?.trim()
                     ?.takeIf { it.isNotBlank() }
-                    ?: "Новые фичи, улучшения звука и стабильности."
-                val htmlUrl = obj["html_url"]?.jsonPrimitive?.content ?: ""
-                val publishedAt = obj["published_at"]?.jsonPrimitive?.content ?: ""
+                    ?: "Новые функции, улучшения звука и стабильности."
+                val htmlUrl = newest["html_url"]?.jsonPrimitive?.content
+                    ?: "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases"
+                val publishedAt = newest["published_at"]?.jsonPrimitive?.content ?: ""
 
-                val assets = obj["assets"]?.jsonArray
-                val apkAsset = assets?.firstOrNull { asset ->
+                val assets = newest["assets"]?.jsonArray
+                val apkUrl = assets?.firstOrNull { asset ->
                     val name = asset.jsonObject["name"]?.jsonPrimitive?.content ?: ""
                     name.endsWith(".apk", ignoreCase = true)
-                }?.jsonObject
-
-                val apkUrl = apkAsset?.get("browser_download_url")?.jsonPrimitive?.content
-                    ?: return@withContext null
+                }?.jsonObject?.get("browser_download_url")?.jsonPrimitive?.content ?: ""
 
                 UpdateInfo(
                     tagName = tag,
@@ -78,11 +86,43 @@ object UpdateChecker {
         }
     }
 
+    private fun checkLatestTag(): UpdateInfo? {
+        return try {
+            val url = "https://api.github.com/repos/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/tags"
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "VibeSpot/${BuildConfig.VERSION_NAME}")
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string() ?: return null
+                val arr = json.parseToJsonElement(body).jsonArray
+                val best = arr.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.content }
+                    .firstOrNull { tag ->
+                        isNewerVersion(tag.removePrefix("v").removePrefix("V").trim(), BuildConfig.VERSION_NAME)
+                    } ?: return null
+
+                UpdateInfo(
+                    tagName = best,
+                    versionName = best.removePrefix("v").removePrefix("V").trim(),
+                    changelog = "Вышла новая версия $best — нажми чтобы скачать обновление!",
+                    apkUrl = "",
+                    htmlUrl = "https://github.com/${BuildConfig.GITHUB_OWNER}/${BuildConfig.GITHUB_REPO}/releases/tag/$best"
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
         onProgress: (Float) -> Unit
     ): File? = withContext(Dispatchers.IO) {
+        if (apkUrl.isBlank()) return@withContext null
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val outFile = File(dir, "VibeSpot-update.apk")
@@ -116,6 +156,15 @@ object UpdateChecker {
             outFile
         } catch (_: Exception) {
             null
+        }
+    }
+
+    fun openReleasePage(context: Context, url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
         }
     }
 

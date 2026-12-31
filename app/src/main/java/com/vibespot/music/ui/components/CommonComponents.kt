@@ -122,24 +122,23 @@ fun TrackRow(
             )
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(
-                            if (track.source == TrackSource.LOCAL) Color(0xFF223528)
-                            else Color(0xFF25243A)
+                if (track.source == TrackSource.LOCAL) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFF223528))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = "DEVICE",
+                            color = SpotifyGreenBright,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = if (track.source == TrackSource.LOCAL) "DEVICE" else "AUDIUS",
-                        color = if (track.source == TrackSource.LOCAL) SpotifyGreenBright else Color(0xFF9E9BFF),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    }
+                    Spacer(Modifier.width(5.dp))
                 }
                 if (hasSavedFx) {
-                    Spacer(Modifier.width(5.dp))
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
@@ -153,8 +152,8 @@ fun TrackRow(
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
+                    Spacer(Modifier.width(5.dp))
                 }
-                Spacer(Modifier.width(6.dp))
                 Text(
                     text = track.artist,
                     color = SpotifyTextSecondary,

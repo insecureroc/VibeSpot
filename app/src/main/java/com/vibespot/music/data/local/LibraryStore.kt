@@ -1,6 +1,7 @@
 package com.vibespot.music.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -22,6 +23,12 @@ class LibraryStore(private val context: Context) {
     private val KEY_RECENTS = stringPreferencesKey("recents_json")
     private val KEY_TRACK_FX = stringPreferencesKey("track_fx_map_json")
     private val KEY_SAVED_TRACKS = stringPreferencesKey("saved_tracks_cache_json")
+
+    private val KEY_AUTOPLAY = booleanPreferencesKey("setting_autoplay")
+    private val KEY_ENABLE_AUDIUS = booleanPreferencesKey("setting_src_audius")
+    private val KEY_ENABLE_ARCHIVE = booleanPreferencesKey("setting_src_archive")
+    private val KEY_ENABLE_ITUNES = booleanPreferencesKey("setting_src_itunes")
+    private val KEY_LAMPA_URL = stringPreferencesKey("setting_lampa_url")
 
     val favoriteIds: Flow<Set<String>> = context.vibeDataStore.data.map { prefs ->
         val raw = prefs[KEY_FAVORITES] ?: return@map emptySet()
@@ -46,6 +53,39 @@ class LibraryStore(private val context: Context) {
     val savedTracksCache: Flow<Map<String, Track>> = context.vibeDataStore.data.map { prefs ->
         val raw = prefs[KEY_SAVED_TRACKS] ?: return@map emptyMap()
         runCatching { json.decodeFromString<Map<String, Track>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    val autoplayEnabled: Flow<Boolean> = context.vibeDataStore.data.map { it[KEY_AUTOPLAY] ?: true }
+    val enableAudius: Flow<Boolean> = context.vibeDataStore.data.map { it[KEY_ENABLE_AUDIUS] ?: true }
+    val enableArchive: Flow<Boolean> = context.vibeDataStore.data.map { it[KEY_ENABLE_ARCHIVE] ?: true }
+    val enableItunes: Flow<Boolean> = context.vibeDataStore.data.map { it[KEY_ENABLE_ITUNES] ?: true }
+    val lampaUrl: Flow<String> = context.vibeDataStore.data.map { it[KEY_LAMPA_URL] ?: "https://lampa.mx" }
+
+    suspend fun setAutoplay(enabled: Boolean) {
+        context.vibeDataStore.edit { it[KEY_AUTOPLAY] = enabled }
+    }
+
+    suspend fun setSearchSources(audius: Boolean?, archive: Boolean?, itunes: Boolean?) {
+        context.vibeDataStore.edit { prefs ->
+            audius?.let { prefs[KEY_ENABLE_AUDIUS] = it }
+            archive?.let { prefs[KEY_ENABLE_ARCHIVE] = it }
+            itunes?.let { prefs[KEY_ENABLE_ITUNES] = it }
+        }
+    }
+
+    suspend fun setLampaUrl(url: String) {
+        val clean = url.trim().let {
+            if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it"
+        }
+        context.vibeDataStore.edit { it[KEY_LAMPA_URL] = clean }
+    }
+
+    suspend fun clearRecents() {
+        context.vibeDataStore.edit { it.remove(KEY_RECENTS) }
+    }
+
+    suspend fun clearAllFx() {
+        context.vibeDataStore.edit { it.remove(KEY_TRACK_FX) }
     }
 
     suspend fun toggleFavorite(track: Track) {

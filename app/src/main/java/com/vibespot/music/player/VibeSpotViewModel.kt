@@ -14,6 +14,7 @@ import androidx.media3.session.SessionToken
 import com.vibespot.music.data.api.ArchiveMoviesApi
 import com.vibespot.music.data.api.AudiusApi
 import com.vibespot.music.data.api.LrcLibApi
+import com.vibespot.music.data.api.MultiSourceMusicApi
 import com.vibespot.music.data.api.UpdateChecker
 import com.vibespot.music.data.local.LibraryStore
 import com.vibespot.music.data.local.LocalMusicScanner
@@ -71,20 +72,11 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
-    // Movies Tab
-    private val _movies = MutableStateFlow<List<MovieItem>>(emptyList())
-    val movies: StateFlow<List<MovieItem>> = _movies.asStateFlow()
-
+    // Local Videos
     private val _localVideos = MutableStateFlow<List<MovieItem>>(emptyList())
     val localVideos: StateFlow<List<MovieItem>> = _localVideos.asStateFlow()
 
-    private val _isLoadingMovies = MutableStateFlow(false)
-    val isLoadingMovies: StateFlow<Boolean> = _isLoadingMovies.asStateFlow()
-
-    private val _movieCategory = MutableStateFlow("Popular")
-    val movieCategory: StateFlow<String> = _movieCategory.asStateFlow()
-
-    // Persisted Library
+    // Persisted Library & Settings
     val favoriteIds: StateFlow<Set<String>> = store.favoriteIds
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
@@ -99,6 +91,21 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
 
     val savedTracksCache: StateFlow<Map<String, Track>> = store.savedTracksCache
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val autoplayEnabled: StateFlow<Boolean> = store.autoplayEnabled
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val enableAudius: StateFlow<Boolean> = store.enableAudius
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val enableArchive: StateFlow<Boolean> = store.enableArchive
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val enableItunes: StateFlow<Boolean> = store.enableItunes
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val lampaUrl: StateFlow<String> = store.lampaUrl
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "https://lampa.mx")
 
     // Playback State
     private val _queue = MutableStateFlow<List<Track>>(emptyList())
@@ -122,11 +129,9 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
 
-    // Sleep Timer (minutes left, null = off)
     private val _sleepTimerMinutesLeft = MutableStateFlow<Int?>(null)
     val sleepTimerMinutesLeft: StateFlow<Int?> = _sleepTimerMinutesLeft.asStateFlow()
 
-    // Toast / feedback banner
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -162,7 +167,6 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     init {
         connectController()
         refreshHome()
-        loadMovies("Popular")
         checkForUpdates(silent = true)
     }
 
@@ -191,6 +195,9 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_READY) {
                             applyPlaybackSpeedToController(_currentFx.value)
+                        } else if (playbackState == Player.STATE_ENDED && autoplayEnabled.value) {
+                            // Spotify-style Autoplay: keep the vibe going!
+                            playMyWave()
                         }
                     }
 
@@ -231,9 +238,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
                 if (mc != null) {
                     _positionMs.value = mc.currentPosition.coerceAtLeast(0L)
                     val dur = mc.duration
-                    if (dur > 0) {
-                        _durationMs.value = dur
-                    }
+                    if (dur > 0) _durationMs.value = dur
                 }
                 delay(350)
             }
@@ -271,26 +276,13 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun loadMovies(category: String, query: String = "") {
-        _movieCategory.value = category
-        viewModelScope.launch {
-            _isLoadingMovies.value = true
-            if (category == "На устройстве") {
-                _localVideos.value = ArchiveMoviesApi.scanLocalVideos(appContext)
-            } else {
-                _movies.value = ArchiveMoviesApi.fetchOpenMovies(category = category, query = query)
-            }
-            _isLoadingMovies.value = false
-        }
-    }
-
     fun playMyWave() {
         val pool = (_localTracks.value + _trendingTracks.value + _electronicTracks.value + _hipHopTracks.value)
             .distinctBy { it.id }
             .shuffled()
         if (pool.isNotEmpty()) {
             playTrack(pool.first(), pool)
-            showToast("Моя волна запущена (${pool.size} треков)")
+            showToast("Моя волна запущена")
         }
     }
 
@@ -305,12 +297,13 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
         searchJob = viewModelScope.launch {
             delay(300)
             _isSearching.value = true
-            val localMatches = _localTracks.value.filter {
-                it.title.contains(q, ignoreCase = true) ||
-                    it.artist.contains(q, ignoreCase = true)
-            }
-            val onlineMatches = AudiusApi.searchTracks(q, limit = 25)
-            _searchResults.value = localMatches + onlineMatches
+            _searchResults.value = MultiSourceMusicApi.searchWithSilentFallback(
+                query = q,
+                localTracks = _localTracks.value,
+                enableAudius = enableAudius.value,
+                enableArchive = enableArchive.value,
+                enableItunesFallback = enableItunes.value
+            )
             _isSearching.value = false
         }
     }
@@ -321,7 +314,15 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
         searchJob = viewModelScope.launch {
             _isSearching.value = true
             val tracks = AudiusApi.getTrending(genre = genre, limit = 25)
-            _searchResults.value = if (tracks.isNotEmpty()) tracks else AudiusApi.searchTracks(genre, limit = 25)
+            _searchResults.value = if (tracks.isNotEmpty()) tracks else {
+                MultiSourceMusicApi.searchWithSilentFallback(
+                    query = genre,
+                    localTracks = _localTracks.value,
+                    enableAudius = enableAudius.value,
+                    enableArchive = enableArchive.value,
+                    enableItunesFallback = enableItunes.value
+                )
+            }
             _isSearching.value = false
         }
     }
@@ -380,12 +381,8 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
 
     private fun onTrackBecameActive(track: Track) {
         _currentTrack.value = track
-        if (track.durationMs > 0) {
-            _durationMs.value = track.durationMs
-        }
-        viewModelScope.launch {
-            store.recordRecent(track)
-        }
+        if (track.durationMs > 0) _durationMs.value = track.durationMs
+        viewModelScope.launch { store.recordRecent(track) }
         val savedFx = trackFxMap.value[track.id] ?: AudioFxSettings.ORIGINAL
         _currentFx.value = savedFx
         applyPlaybackSpeedToController(savedFx)
@@ -414,11 +411,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
 
     fun skipPrevious() {
         val mc = controller ?: return
-        if (mc.currentPosition > 4000L) {
-            mc.seekTo(0L)
-        } else {
-            mc.seekToPreviousMediaItem()
-        }
+        if (mc.currentPosition > 4000L) mc.seekTo(0L) else mc.seekToPreviousMediaItem()
     }
 
     fun seekTo(ms: Long) {
@@ -476,27 +469,52 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleFavorite(track: Track) {
-        viewModelScope.launch {
-            store.toggleFavorite(track)
-        }
+        viewModelScope.launch { store.toggleFavorite(track) }
     }
 
     fun createPlaylist(name: String) {
-        viewModelScope.launch {
-            store.createPlaylist(name)
-        }
+        viewModelScope.launch { store.createPlaylist(name) }
     }
 
     fun deletePlaylist(id: String) {
-        viewModelScope.launch {
-            store.deletePlaylist(id)
-        }
+        viewModelScope.launch { store.deletePlaylist(id) }
     }
 
     fun addTrackToPlaylist(playlistId: String, track: Track) {
         viewModelScope.launch {
             store.addTrackToPlaylist(playlistId, track)
             showToast("Добавлено в плейлист")
+        }
+    }
+
+    // Settings actions
+    fun setAutoplayEnabled(enabled: Boolean) {
+        viewModelScope.launch { store.setAutoplay(enabled) }
+    }
+
+    fun setSearchSource(audius: Boolean? = null, archive: Boolean? = null, itunes: Boolean? = null) {
+        viewModelScope.launch { store.setSearchSources(audius, archive, itunes) }
+    }
+
+    fun setLampaUrl(url: String) {
+        viewModelScope.launch {
+            store.setLampaUrl(url)
+            showToast("URL Lampa сохранён")
+        }
+    }
+
+    fun clearRecents() {
+        viewModelScope.launch {
+            store.clearRecents()
+            showToast("История очищена")
+        }
+    }
+
+    fun clearAllFx() {
+        viewModelScope.launch {
+            store.clearAllFx()
+            updateFx(AudioFxSettings.ORIGINAL)
+            showToast("Все FX-пресеты сброшены")
         }
     }
 
@@ -530,6 +548,10 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
 
     fun startUpdateDownloadAndInstall() {
         val info = _availableUpdate.value ?: return
+        if (info.apkUrl.isBlank()) {
+            UpdateChecker.openReleasePage(appContext, info.htmlUrl)
+            return
+        }
         val existing = downloadedApkFile
         if (existing != null && existing.exists() && !_isDownloadingUpdate.value) {
             UpdateChecker.installApk(appContext, existing)
@@ -547,7 +569,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
                 downloadedApkFile = file
                 UpdateChecker.installApk(appContext, file)
             } else {
-                _updateStatusMessage.value = "Не удалось скачать APK. Проверь интернет."
+                UpdateChecker.openReleasePage(appContext, info.htmlUrl)
             }
         }
     }

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,6 +69,7 @@ import com.vibespot.music.ui.screens.LibraryScreen
 import com.vibespot.music.ui.screens.MoviesScreen
 import com.vibespot.music.ui.screens.NowPlayingScreen
 import com.vibespot.music.ui.screens.SearchScreen
+import com.vibespot.music.ui.screens.SettingsScreen
 import com.vibespot.music.ui.theme.SpotifyBlack
 import com.vibespot.music.ui.theme.SpotifyCardElevated
 import com.vibespot.music.ui.theme.SpotifyDivider
@@ -164,11 +166,16 @@ private fun VibeSpotRoot(vm: VibeSpotViewModel = viewModel()) {
                     )
 
                     3 -> MoviesScreen(vm = vm)
+
+                    4 -> SettingsScreen(
+                        vm = vm,
+                        onBack = { selectedTab = 0 }
+                    )
                 }
             }
         }
 
-        // Bottom MiniPlayer + 4-tab Navigation Bar
+        // Bottom MiniPlayer + 5-tab Navigation Bar
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -207,14 +214,14 @@ private fun VibeSpotRoot(vm: VibeSpotViewModel = viewModel()) {
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Home, contentDescription = "Главная") },
-                    label = { Text("Главная", fontSize = 11.sp) },
+                    label = { Text("Главная", fontSize = 10.sp) },
                     colors = itemColors
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Default.Search, contentDescription = "Поиск") },
-                    label = { Text("Поиск", fontSize = 11.sp) },
+                    label = { Text("Поиск", fontSize = 10.sp) },
                     colors = itemColors
                 )
                 NavigationBarItem(
@@ -224,14 +231,21 @@ private fun VibeSpotRoot(vm: VibeSpotViewModel = viewModel()) {
                         selectedTab = 2
                     },
                     icon = { Icon(Icons.Default.LibraryMusic, contentDescription = "Медиатека") },
-                    label = { Text("Медиатека", fontSize = 11.sp) },
+                    label = { Text("Медиатека", fontSize = 10.sp) },
                     colors = itemColors
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Movie, contentDescription = "Кино") },
-                    label = { Text("Кино", fontSize = 11.sp) },
+                    label = { Text("Кино", fontSize = 10.sp) },
+                    colors = itemColors
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = "Настройки") },
+                    label = { Text("Опции", fontSize = 10.sp) },
                     colors = itemColors
                 )
             }
