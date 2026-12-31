@@ -1,5 +1,9 @@
 package com.vibespot.music.ui.screens
 
+import android.content.Intent
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -36,10 +41,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,11 +59,11 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,11 +72,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
+import androidx.palette.graphics.Palette
+import coil.ImageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.vibespot.music.data.model.AudioFxSettings
 import com.vibespot.music.player.VibeSpotViewModel
 import com.vibespot.music.ui.components.TrackArtwork
@@ -82,6 +94,8 @@ import com.vibespot.music.ui.theme.SpotifyGreen
 import com.vibespot.music.ui.theme.SpotifyGreenBright
 import com.vibespot.music.ui.theme.SpotifyTextPrimary
 import com.vibespot.music.ui.theme.SpotifyTextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private enum class PlayerOverlayTab { NONE, FX, LYRICS, QUEUE }
@@ -91,6 +105,7 @@ fun NowPlayingScreen(
     vm: VibeSpotViewModel,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     val track by vm.currentTrack.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()
     val positionMs by vm.positionMs.collectAsState()
@@ -103,22 +118,63 @@ fun NowPlayingScreen(
     val isLoadingLyrics by vm.isLoadingLyrics.collectAsState()
     val queue by vm.queue.collectAsState()
     val fxMap by vm.trackFxMap.collectAsState()
+    val sleepMinutes by vm.sleepTimerMinutesLeft.collectAsState()
 
     var activeTab by remember { mutableStateOf(PlayerOverlayTab.NONE) }
     var draggingProgress by remember { mutableStateOf<Float?>(null) }
     var savedBanner by remember { mutableStateOf(false) }
+    var showSleepDialog by remember { mutableStateOf(false) }
+    var dynamicTopColor by remember { mutableStateOf(Color(0xFF1A3324)) }
 
     val current = track ?: return
     val isFav = current.id in favIds
     val safeDur = durationMs.coerceAtLeast(1L)
     val sliderPos = draggingProgress ?: (positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
 
+    // Extract Spotify-style dynamic background color from track artwork
+    LaunchedEffect(current.artworkUrl) {
+        val url = current.artworkUrl
+        if (url.isNullOrBlank()) {
+            dynamicTopColor = Color(0xFF1A3324)
+            return@LaunchedEffect
+        }
+        val extracted = withContext(Dispatchers.IO) {
+            try {
+                val loader = ImageLoader(context)
+                val req = ImageRequest.Builder(context)
+                    .data(url)
+                    .allowHardware(false)
+                    .build()
+                val res = loader.execute(req)
+                val bmp = (res as? SuccessResult)?.drawable?.let { (it as? BitmapDrawable)?.bitmap }
+                if (bmp != null) {
+                    val palette = Palette.from(bmp).generate()
+                    val argb = palette.getDarkVibrantColor(
+                        palette.getVibrantColor(
+                            palette.getDarkMutedColor(0xFF1A3324.toInt())
+                        )
+                    )
+                    Color(argb).copy(alpha = 0.85f)
+                } else Color(0xFF1A3324)
+            } catch (_: Exception) {
+                Color(0xFF1A3324)
+            }
+        }
+        dynamicTopColor = extracted
+    }
+
+    val animatedTopColor by animateColorAsState(
+        targetValue = dynamicTopColor,
+        animationSpec = tween(600),
+        label = "bgColor"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF1A3324), Color(0xFF101318), SpotifyBlack)
+                    listOf(animatedTopColor, Color(0xFF101318), SpotifyBlack)
                 )
             )
             .statusBarsPadding()
@@ -129,11 +185,11 @@ fun NowPlayingScreen(
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
         ) {
-            // Top bar
+            // Top bar with Sleep Timer & Share
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -145,7 +201,7 @@ fun NowPlayingScreen(
                         modifier = Modifier.size(32.dp)
                     )
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (fx.isModified) "FX: ${fx.presetName}" else "СЕЙЧАС ИГРАЕТ",
                         color = if (fx.isModified) SpotifyGreenBright else SpotifyTextSecondary,
@@ -162,10 +218,43 @@ fun NowPlayingScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.size(48.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showSleepDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Default.Bedtime,
+                            contentDescription = "Sleep Timer",
+                            tint = if (sleepMinutes != null) SpotifyGreenBright else SpotifyTextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    IconButton(onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "Слушаю в VibeSpot: ${current.artist} — ${current.title}")
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Поделиться треком"))
+                    }) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share",
+                            tint = SpotifyTextPrimary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
             }
 
-            // Center content: Artwork OR FX Panel OR Synced Lyrics OR Queue
+            if (sleepMinutes != null) {
+                Text(
+                    text = "Таймер сна: осталось $sleepMinutes мин",
+                    color = SpotifyGreenBright,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp)
+                )
+            }
+
+            // Center content
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -271,7 +360,6 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Progress Slider
             Slider(
                 value = sliderPos,
                 onValueChange = { draggingProgress = it },
@@ -291,19 +379,10 @@ fun NowPlayingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = formatTimeMs((sliderPos * safeDur).toLong()),
-                    color = SpotifyTextSecondary,
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = formatTimeMs(durationMs),
-                    color = SpotifyTextSecondary,
-                    fontSize = 12.sp
-                )
+                Text(formatTimeMs((sliderPos * safeDur).toLong()), color = SpotifyTextSecondary, fontSize = 12.sp)
+                Text(formatTimeMs(durationMs), color = SpotifyTextSecondary, fontSize = 12.sp)
             }
 
-            // Transport Controls
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -360,7 +439,6 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Bottom Overlay Switchers (FX / Lyrics / Queue)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -396,6 +474,43 @@ fun NowPlayingScreen(
                 )
             }
         }
+    }
+
+    if (showSleepDialog) {
+        val options = listOf(0 to "Выключить таймер", 15 to "15 минут", 30 to "30 минут", 45 to "45 минут", 60 to "1 час")
+        AlertDialog(
+            onDismissRequest = { showSleepDialog = false },
+            containerColor = SpotifyCardElevated,
+            title = { Text("Таймер сна", color = SpotifyTextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    options.forEach { (mins, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    vm.setSleepTimer(mins)
+                                    showSleepDialog = false
+                                }
+                                .padding(vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (sleepMinutes == mins && mins > 0) SpotifyGreenBright else SpotifyTextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSleepDialog = false }) {
+                    Text("Закрыть", color = SpotifyGreen)
+                }
+            }
+        )
     }
 }
 
@@ -438,7 +553,10 @@ private fun FxControlPanel(
     onFxChange: (AudioFxSettings) -> Unit,
     onSaveForTrack: () -> Unit
 ) {
-    val reverbLabels = listOf("Off", "Room", "Medium", "Hall", "Plate")
+    val reverbLabels = listOf("Off", "Room", "Med", "Hall", "Plate")
+    val eqLabels = listOf("60Hz", "230Hz", "910Hz", "3.6k", "14k")
+    val eqBands = if (fx.eqBandsDb.size == 5) fx.eqBandsDb else listOf(0, 0, 0, 0, 0)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -448,14 +566,13 @@ private fun FxControlPanel(
             .padding(16.dp)
     ) {
         Text(
-            text = "Живой DSP-пульт (Real-time)",
+            text = "Живой DSP-пульт + 5-band EQ",
             color = SpotifyTextPrimary,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(Modifier.height(10.dp))
 
-        // 1-Tap Presets
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(AudioFxSettings.PRESETS) { preset ->
                 FilterChip(
@@ -473,15 +590,9 @@ private fun FxControlPanel(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
 
-        // Speed slider
-        Text(
-            text = "Скорость: ${String.format("%.2fx", fx.speed)}",
-            color = SpotifyTextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        Text("Скорость: ${String.format("%.2fx", fx.speed)}", color = SpotifyTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Slider(
             value = fx.speed,
             onValueChange = {
@@ -498,7 +609,7 @@ private fun FxControlPanel(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Менять тон со скоростью (TikTok Slowed/Sped Up)",
+                text = "Тон = Скорость (TikTok Slowed / Sped Up)",
                 color = SpotifyTextSecondary,
                 fontSize = 12.sp,
                 modifier = Modifier.weight(1f)
@@ -510,15 +621,9 @@ private fun FxControlPanel(
             )
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
-        // Bass Boost
-        Text(
-            text = "Bass Boost: ${(fx.bassBoost / 10)}%",
-            color = SpotifyTextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        Text("Bass Boost: ${(fx.bassBoost / 10)}%", color = SpotifyTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Slider(
             value = fx.bassBoost.toFloat(),
             onValueChange = { onFxChange(fx.copy(bassBoost = it.roundToInt(), presetName = "Custom")) },
@@ -526,13 +631,7 @@ private fun FxControlPanel(
             colors = SliderDefaults.colors(thumbColor = SpotifyGreenBright, activeTrackColor = SpotifyGreen)
         )
 
-        // Loudness
-        Text(
-            text = "Loudness Boost: +${String.format("%.1f", fx.loudnessMb / 100f)} dB",
-            color = SpotifyTextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        Text("Loudness Boost: +${String.format("%.1f", fx.loudnessMb / 100f)} dB", color = SpotifyTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Slider(
             value = fx.loudnessMb.toFloat(),
             onValueChange = { onFxChange(fx.copy(loudnessMb = it.roundToInt(), presetName = "Custom")) },
@@ -540,14 +639,8 @@ private fun FxControlPanel(
             colors = SliderDefaults.colors(thumbColor = SpotifyGreenBright, activeTrackColor = SpotifyGreen)
         )
 
-        // Reverb presets
-        Text(
-            text = "Reverb: ${reverbLabels.getOrElse(fx.reverbPreset) { "Off" }}",
-            color = SpotifyTextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(Modifier.height(6.dp))
+        Text("Reverb: ${reverbLabels.getOrElse(fx.reverbPreset) { "Off" }}", color = SpotifyTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             reverbLabels.forEachIndexed { idx, label ->
                 FilterChip(
@@ -565,7 +658,28 @@ private fun FxControlPanel(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
+        Text("5-полосный Эквалайзер", color = SpotifyTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        eqLabels.forEachIndexed { idx, bandLabel ->
+            val db = eqBands[idx]
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(bandLabel, color = SpotifyTextSecondary, fontSize = 11.sp, modifier = Modifier.width(42.dp))
+                Slider(
+                    value = db.toFloat(),
+                    onValueChange = { v ->
+                        val updated = eqBands.toMutableList().apply { set(idx, v.roundToInt()) }
+                        onFxChange(fx.copy(eqBandsDb = updated, presetName = "Custom"))
+                    },
+                    valueRange = -12f..12f,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(thumbColor = SpotifyGreenBright, activeTrackColor = SpotifyGreen)
+                )
+                Text("${if (db > 0) "+" else ""}$db", color = SpotifyTextPrimary, fontSize = 11.sp, modifier = Modifier.width(30.dp))
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
 
         Button(
             onClick = onSaveForTrack,
@@ -599,10 +713,7 @@ private fun LyricsPanel(
     ) {
         when {
             isLoading -> {
-                CircularProgressIndicator(
-                    color = SpotifyGreenBright,
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                CircularProgressIndicator(color = SpotifyGreenBright, modifier = Modifier.align(Alignment.Center))
             }
 
             lyrics == null -> {

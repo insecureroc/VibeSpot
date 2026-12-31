@@ -2,6 +2,7 @@ package com.vibespot.music.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -25,12 +26,18 @@ class PlaybackService : MediaSessionService() {
         var activePlayer: ExoPlayer? = null
             private set
 
+        @Volatile
+        private var currentFx: AudioFxSettings = AudioFxSettings.ORIGINAL
+
         fun applyFx(settings: AudioFxSettings) {
+            currentFx = settings
             dspManager?.apply(settings)
             activePlayer?.let { p ->
-                val spd = settings.speed.coerceIn(0.65f, 1.40f)
-                val pitch = if (settings.linkPitch) spd else 1.0f
-                p.playbackParameters = PlaybackParameters(spd, pitch)
+                Handler(p.applicationLooper).post {
+                    val spd = settings.speed.coerceIn(0.65f, 1.40f)
+                    val pitch = if (settings.linkPitch) spd else 1.0f
+                    p.playbackParameters = PlaybackParameters(spd, pitch)
+                }
             }
         }
     }
@@ -59,6 +66,18 @@ class PlaybackService : MediaSessionService() {
         exo.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 dsp.attachToSession(audioSessionId)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    val fx = currentFx
+                    val spd = fx.speed.coerceIn(0.65f, 1.40f)
+                    val pitch = if (fx.linkPitch) spd else 1.0f
+                    exo.playbackParameters = PlaybackParameters(spd, pitch)
+                    if (exo.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                        dsp.attachToSession(exo.audioSessionId)
+                    }
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {

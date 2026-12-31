@@ -7,9 +7,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.vibespot.music.data.api.ArchiveMoviesApi
 import com.vibespot.music.data.api.AudiusApi
 import com.vibespot.music.data.api.LrcLibApi
 import com.vibespot.music.data.api.UpdateChecker
@@ -17,6 +19,7 @@ import com.vibespot.music.data.local.LibraryStore
 import com.vibespot.music.data.local.LocalMusicScanner
 import com.vibespot.music.data.model.AudioFxSettings
 import com.vibespot.music.data.model.LyricsResult
+import com.vibespot.music.data.model.MovieItem
 import com.vibespot.music.data.model.Track
 import com.vibespot.music.data.model.UpdateInfo
 import com.vibespot.music.data.model.UserPlaylist
@@ -40,6 +43,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     private var progressJob: Job? = null
     private var searchJob: Job? = null
     private var lyricsJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     // Library & Discovery
     private val _localTracks = MutableStateFlow<List<Track>>(emptyList())
@@ -66,6 +70,19 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
 
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    // Movies Tab
+    private val _movies = MutableStateFlow<List<MovieItem>>(emptyList())
+    val movies: StateFlow<List<MovieItem>> = _movies.asStateFlow()
+
+    private val _localVideos = MutableStateFlow<List<MovieItem>>(emptyList())
+    val localVideos: StateFlow<List<MovieItem>> = _localVideos.asStateFlow()
+
+    private val _isLoadingMovies = MutableStateFlow(false)
+    val isLoadingMovies: StateFlow<Boolean> = _isLoadingMovies.asStateFlow()
+
+    private val _movieCategory = MutableStateFlow("Popular")
+    val movieCategory: StateFlow<String> = _movieCategory.asStateFlow()
 
     // Persisted Library
     val favoriteIds: StateFlow<Set<String>> = store.favoriteIds
@@ -105,6 +122,14 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
 
+    // Sleep Timer (minutes left, null = off)
+    private val _sleepTimerMinutesLeft = MutableStateFlow<Int?>(null)
+    val sleepTimerMinutesLeft: StateFlow<Int?> = _sleepTimerMinutesLeft.asStateFlow()
+
+    // Toast / feedback banner
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
     // Live DSP FX State
     private val _currentFx = MutableStateFlow(AudioFxSettings.ORIGINAL)
     val currentFx: StateFlow<AudioFxSettings> = _currentFx.asStateFlow()
@@ -116,7 +141,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     private val _isLoadingLyrics = MutableStateFlow(false)
     val isLoadingLyrics: StateFlow<Boolean> = _isLoadingLyrics.asStateFlow()
 
-    // In-App Updater State (Spotify-style banner!)
+    // In-App Updater State
     private val _availableUpdate = MutableStateFlow<UpdateInfo?>(null)
     val availableUpdate: StateFlow<UpdateInfo?> = _availableUpdate.asStateFlow()
 
@@ -137,7 +162,16 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     init {
         connectController()
         refreshHome()
+        loadMovies("Popular")
         checkForUpdates(silent = true)
+    }
+
+    fun showToast(msg: String) {
+        viewModelScope.launch {
+            _toastMessage.value = msg
+            delay(2200)
+            if (_toastMessage.value == msg) _toastMessage.value = null
+        }
     }
 
     private fun connectController() {
@@ -152,6 +186,12 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
                 mc.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         _isPlaying.value = isPlaying
+                    }
+
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY) {
+                            applyPlaybackSpeedToController(_currentFx.value)
+                        }
                     }
 
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -176,6 +216,13 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun applyPlaybackSpeedToController(fx: AudioFxSettings) {
+        val spd = fx.speed.coerceIn(0.65f, 1.40f)
+        val pitch = if (fx.linkPitch) spd else 1.0f
+        controller?.playbackParameters = PlaybackParameters(spd, pitch)
+        PlaybackService.applyFx(fx)
+    }
+
     private fun startProgressLoop() {
         progressJob?.cancel()
         progressJob = viewModelScope.launch {
@@ -196,6 +243,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     fun scanLocalMusic() {
         viewModelScope.launch {
             _localTracks.value = LocalMusicScanner.scanDeviceAudio(appContext)
+            _localVideos.value = ArchiveMoviesApi.scanLocalVideos(appContext)
         }
     }
 
@@ -204,6 +252,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
             _isLoadingHome.value = true
             val localJob = launch {
                 _localTracks.value = LocalMusicScanner.scanDeviceAudio(appContext)
+                _localVideos.value = ArchiveMoviesApi.scanLocalVideos(appContext)
             }
             val trendJob = launch {
                 _trendingTracks.value = AudiusApi.getTrending(limit = 20)
@@ -219,6 +268,29 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
             elecJob.join()
             hipJob.join()
             _isLoadingHome.value = false
+        }
+    }
+
+    fun loadMovies(category: String, query: String = "") {
+        _movieCategory.value = category
+        viewModelScope.launch {
+            _isLoadingMovies.value = true
+            if (category == "На устройстве") {
+                _localVideos.value = ArchiveMoviesApi.scanLocalVideos(appContext)
+            } else {
+                _movies.value = ArchiveMoviesApi.fetchOpenMovies(category = category, query = query)
+            }
+            _isLoadingMovies.value = false
+        }
+    }
+
+    fun playMyWave() {
+        val pool = (_localTracks.value + _trendingTracks.value + _electronicTracks.value + _hipHopTracks.value)
+            .distinctBy { it.id }
+            .shuffled()
+        if (pool.isNotEmpty()) {
+            playTrack(pool.first(), pool)
+            showToast("Моя волна запущена (${pool.size} треков)")
         }
     }
 
@@ -254,32 +326,56 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun trackToMediaItem(t: Track): MediaItem {
+        val meta = MediaMetadata.Builder()
+            .setTitle(t.title)
+            .setArtist(t.artist)
+            .setAlbumTitle(t.album)
+            .apply {
+                t.artworkUrl?.let { setArtworkUri(Uri.parse(it)) }
+            }
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(t.id)
+            .setUri(Uri.parse(t.streamUrl))
+            .setMediaMetadata(meta)
+            .build()
+    }
+
     fun playTrack(track: Track, list: List<Track> = listOf(track)) {
         val mc = controller ?: return
         val normalizedQueue = if (list.any { it.id == track.id }) list else listOf(track) + list
         val startIndex = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         _queue.value = normalizedQueue
 
-        val mediaItems = normalizedQueue.map { t ->
-            val meta = MediaMetadata.Builder()
-                .setTitle(t.title)
-                .setArtist(t.artist)
-                .setAlbumTitle(t.album)
-                .apply {
-                    t.artworkUrl?.let { setArtworkUri(Uri.parse(it)) }
-                }
-                .build()
-            MediaItem.Builder()
-                .setMediaId(t.id)
-                .setUri(Uri.parse(t.streamUrl))
-                .setMediaMetadata(meta)
-                .build()
-        }
-
-        mc.setMediaItems(mediaItems, startIndex, 0L)
+        mc.setMediaItems(normalizedQueue.map { trackToMediaItem(it) }, startIndex, 0L)
         mc.prepare()
         mc.play()
         onTrackBecameActive(track)
+    }
+
+    fun playNext(track: Track) {
+        val mc = controller ?: return
+        if (_queue.value.isEmpty()) {
+            playTrack(track)
+            return
+        }
+        val insertIdx = (mc.currentMediaItemIndex + 1).coerceAtMost(_queue.value.size)
+        val updated = _queue.value.toMutableList().apply { add(insertIdx, track) }
+        _queue.value = updated
+        mc.addMediaItem(insertIdx, trackToMediaItem(track))
+        showToast("Следующим: ${track.title}")
+    }
+
+    fun addToQueue(track: Track) {
+        val mc = controller ?: return
+        if (_queue.value.isEmpty()) {
+            playTrack(track)
+            return
+        }
+        _queue.value = _queue.value + track
+        mc.addMediaItem(trackToMediaItem(track))
+        showToast("В очереди: ${track.title}")
     }
 
     private fun onTrackBecameActive(track: Track) {
@@ -290,12 +386,10 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             store.recordRecent(track)
         }
-        // Apply per-track saved FX (or reset to Original if none saved)
         val savedFx = trackFxMap.value[track.id] ?: AudioFxSettings.ORIGINAL
         _currentFx.value = savedFx
-        PlaybackService.applyFx(savedFx)
+        applyPlaybackSpeedToController(savedFx)
 
-        // Fetch synced lyrics from LRCLIB
         lyricsJob?.cancel()
         _lyrics.value = null
         _isLoadingLyrics.value = true
@@ -308,6 +402,10 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     fun togglePlayPause() {
         val mc = controller ?: return
         if (mc.isPlaying) mc.pause() else mc.play()
+    }
+
+    fun pauseMusicIfPlaying() {
+        controller?.let { if (it.isPlaying) it.pause() }
     }
 
     fun skipNext() {
@@ -342,9 +440,30 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _sleepTimerMinutesLeft.value = null
+            showToast("Таймер сна отключён")
+            return
+        }
+        _sleepTimerMinutesLeft.value = minutes
+        showToast("Таймер сна: $minutes мин")
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = minutes
+            while (remaining > 0) {
+                delay(60_000L)
+                remaining -= 1
+                _sleepTimerMinutesLeft.value = if (remaining > 0) remaining else null
+            }
+            controller?.pause()
+            showToast("Таймер сна сработал — пауза")
+        }
+    }
+
     fun updateFx(newFx: AudioFxSettings) {
         _currentFx.value = newFx
-        PlaybackService.applyFx(newFx)
+        applyPlaybackSpeedToController(newFx)
     }
 
     fun saveFxForCurrentTrack() {
@@ -352,6 +471,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
         val fx = _currentFx.value
         viewModelScope.launch {
             store.saveTrackFx(track.id, fx)
+            showToast("FX сохранён для ${track.title}")
         }
     }
 
@@ -376,6 +496,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
     fun addTrackToPlaylist(playlistId: String, track: Track) {
         viewModelScope.launch {
             store.addTrackToPlaylist(playlistId, track)
+            showToast("Добавлено в плейлист")
         }
     }
 
@@ -433,6 +554,7 @@ class VibeSpotViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         progressJob?.cancel()
+        sleepTimerJob?.cancel()
         controller?.release()
         controller = null
         super.onCleared()

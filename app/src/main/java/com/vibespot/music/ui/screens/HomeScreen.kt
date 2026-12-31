@@ -94,12 +94,28 @@ fun HomeScreen(
                     fontSize = 26.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
-                IconButton(onClick = { vm.refreshHome() }) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh",
-                        tint = SpotifyTextPrimary
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(SpotifyGreen)
+                            .clickable { vm.playMyWave() }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Моя волна",
+                            color = Color.Black,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    IconButton(onClick = { vm.refreshHome() }) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh",
+                            tint = SpotifyTextPrimary
+                        )
+                    }
                 }
             }
         }

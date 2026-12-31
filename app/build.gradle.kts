@@ -12,8 +12,8 @@ android {
         applicationId = "com.vibespot.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         buildConfigField("String", "GITHUB_OWNER", "\"insecureroc\"")
         buildConfigField("String", "GITHUB_REPO", "\"VibeSpot\"")
@@ -90,6 +90,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
 
     // Networking & Serialization
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
